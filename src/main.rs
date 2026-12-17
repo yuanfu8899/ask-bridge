@@ -643,13 +643,12 @@ fn resolve_selection_plan(
         return Err("Empty reasoning value".to_string());
     }
 
-    if provider == Provider::M365 {
-        if model.is_some() {
-            return Err("Microsoft 365 Copilot does not support --model yet".to_string());
-        }
-        if raw_reasoning.is_some() {
-            return Err("Microsoft 365 Copilot does not support --reasoning yet".to_string());
-        }
+    // The thinking modes are entries of the M365 model picker itself.
+    if provider == Provider::M365 && raw_reasoning.is_some() {
+        return Err(
+            "Microsoft 365 Copilot does not support --reasoning; use --model 快速回應 or --model 深度思考"
+                .to_string(),
+        );
     }
 
     let explicit_reasoning = match (provider, raw_reasoning) {
@@ -837,6 +836,11 @@ struct Cli {
     /// Write the downloaded images to the specified folder or file path.
     #[arg(long, short = 'i', value_name = "IMAGE_PATH")]
     image_output: Option<String>,
+
+    /// Microsoft 365 Copilot only: after the reply, move the conversation into
+    /// this project, creating the project if it does not exist.
+    #[arg(long = "project", value_name = "NAME")]
+    project: Option<String>,
 
     /// Attach one or more local image files to the prompt (can be specified multiple times).
     #[arg(long = "image", value_name = "IMAGE_FILE", num_args = 1)]
@@ -3737,6 +3741,15 @@ fn validate_provider_feature_support(provider: Provider, cli: &Cli) -> Result<()
         }
     }
 
+    if let Some(project) = &cli.project {
+        if provider != Provider::M365 {
+            return Err("--project is supported only with --provider m365".to_string());
+        }
+        if project.trim().is_empty() {
+            return Err("Empty project name".to_string());
+        }
+    }
+
     Ok(())
 }
 
@@ -4853,9 +4866,38 @@ mod tests {
             let error = validate_provider_feature_support(Provider::M365, &cli).unwrap_err();
             assert!(error.contains(extra[0]), "{error}");
         }
-        assert!(resolve_selection_plan(Provider::M365, Some("x"), None).is_err());
         assert!(resolve_selection_plan(Provider::M365, None, Some("high")).is_err());
         assert!(resolve_selection_plan(Provider::M365, None, None).is_ok());
+    }
+
+    #[test]
+    fn same_page_url_ignores_query_fragment_and_trailing_slash() {
+        let url = "https://copilot.cloud.microsoft/chat/conversation/abc";
+        assert!(same_page_url(url, &format!("{url}/")));
+        assert!(same_page_url(url, &format!("{url}?auth=2#x")));
+        assert!(!same_page_url(
+            url,
+            "https://copilot.cloud.microsoft/chat/conversation/abd"
+        ));
+    }
+
+    #[test]
+    fn m365_passes_model_names_through_unchanged() {
+        for name in ["Opus 5.5", "high", "深度思考"] {
+            let plan = resolve_selection_plan(Provider::M365, Some(name), None).unwrap();
+            assert_eq!(plan.model.as_deref(), Some(name));
+            assert_eq!(plan.reasoning, None);
+        }
+    }
+
+    #[test]
+    fn project_is_limited_to_m365_and_needs_a_name() {
+        let cli = Cli::try_parse_from(["ask-bridge", "hello", "--project", "askbridge"]).unwrap();
+        assert!(validate_provider_feature_support(Provider::M365, &cli).is_ok());
+        let error = validate_provider_feature_support(Provider::ChatGpt, &cli).unwrap_err();
+        assert!(error.contains("--project"), "{error}");
+        let blank = Cli::try_parse_from(["ask-bridge", "hello", "--project", " "]).unwrap();
+        assert!(validate_provider_feature_support(Provider::M365, &blank).is_err());
     }
 
     #[test]
@@ -6096,6 +6138,30 @@ fn open_url_tab(
         .ok_or_else(|| format!("Invalid list_pages response structure: {:?}", list_res))?;
 
     let pages_before = parse_pages(text);
+    let page_provider = Provider::from_url(url).unwrap_or(provider);
+    // M365 Copilot: continue in the tab that already shows this conversation
+    // instead of reloading it in a new tab for every follow-up question.
+    if page_provider == Provider::M365
+        && let Some(page) = pages_before
+            .iter()
+            .find(|page| same_page_url(&page.url, url))
+    {
+        if verbose {
+            println!(
+                "Reusing the open tab (ID: {}) for this conversation",
+                page.id
+            );
+        }
+        call_mcp_tool(
+            config_path,
+            "select_page",
+            serde_json::json!({
+                "pageId": page.id,
+                "bringToFront": !headless
+            }),
+        )?;
+        return wait_for_page_load(config_path, page_provider, verbose);
+    }
     let target_page_id = if pages_before.len() == 1
         && (pages_before[0].url == "about:blank"
             || pages_before[0].url.contains("new-tab-page")
@@ -6143,8 +6209,20 @@ fn open_url_tab(
         }),
     )?;
 
-    let page_provider = Provider::from_url(url).unwrap_or(provider);
     wait_for_page_load(config_path, page_provider, verbose)
+}
+
+/// Whether two page URLs name the same page, ignoring query, fragment and a
+/// trailing slash.
+fn same_page_url(a: &str, b: &str) -> bool {
+    let base = |url: &str| {
+        url.split(['?', '#'])
+            .next()
+            .unwrap_or_default()
+            .trim_end_matches('/')
+            .to_ascii_lowercase()
+    };
+    base(a) == base(b)
 }
 
 /// Build the page-side script for one response-completion poll. Shared by
@@ -7395,6 +7473,111 @@ fn call_m365_helper(config_path: &str, expression: &str) -> Result<Value, String
     parse_script_result(&res)
 }
 
+/// Select a model in the M365 model picker. The menu is read on every run, so
+/// new models work without a code change; an unknown name lists the options.
+fn switch_m365_model(config_path: &str, model: &str, verbose: bool) -> Result<(), String> {
+    let target =
+        serde_json::to_string(model).map_err(|e| format!("Failed to serialize model name: {e}"))?;
+    let result = call_m365_helper(config_path, &format!("selectModel(document, {target})"))?;
+    if result["ok"].as_bool() == Some(true) {
+        if verbose {
+            println!(
+                "Model switched to {}",
+                result["selected"].as_str().unwrap_or(model)
+            );
+        }
+        return Ok(());
+    }
+    let error = result["error"].as_str().unwrap_or("unknown error");
+    let available: Vec<&str> = result["available"]
+        .as_array()
+        .map(|items| items.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    if available.is_empty() {
+        Err(error.to_string())
+    } else {
+        Err(format!(
+            "{error}; available models: {}",
+            available.join(", ")
+        ))
+    }
+}
+
+fn list_open_pages(config_path: &str) -> Result<Vec<Page>, String> {
+    let response = call_mcp_tool(config_path, "list_pages", serde_json::json!({}))?;
+    let text = response
+        .get("content")
+        .and_then(|c| c.as_array())
+        .and_then(|arr| arr.first())
+        .and_then(|obj| obj.get("text"))
+        .and_then(|t| t.as_str())
+        .ok_or_else(|| format!("Invalid list_pages response structure: {:?}", response))?;
+    Ok(parse_pages(text))
+}
+
+/// Move an M365 conversation into a project through the sidebar menu, creating
+/// the project when it does not exist yet. Does nothing if it is already there.
+///
+/// The tab that created a conversation never offers "移至專案" for it, and
+/// reloading that tab would fork the conversation on the next follow-up, so
+/// the move runs in a temporary tab that is closed afterwards.
+fn move_m365_to_project(config_path: &str, url: &str, project: &str) -> Result<(), String> {
+    let before = list_open_pages(config_path)?;
+    let original = before.iter().find(|page| page.selected).map(|page| page.id);
+    call_mcp_tool(
+        config_path,
+        "new_page",
+        serde_json::json!({ "url": "https://copilot.cloud.microsoft/home" }),
+    )?;
+    let helper_page = unique_new_page_id(&before, &list_open_pages(config_path)?)?;
+    // Submenus do not open in a background tab, so this tab is brought forward.
+    let result = call_mcp_tool(
+        config_path,
+        "select_page",
+        serde_json::json!({ "pageId": helper_page, "bringToFront": true }),
+    )
+    .and_then(|_| wait_for_page_load(config_path, Provider::M365, false))
+    .and_then(|_| {
+        let url_json = serde_json::to_string(url).map_err(|e| e.to_string())?;
+        let project_json = serde_json::to_string(project).map_err(|e| e.to_string())?;
+        call_m365_helper(
+            config_path,
+            &format!("moveToProject(document, {url_json}, {project_json})"),
+        )
+    });
+    let _ = call_mcp_tool(
+        config_path,
+        "close_page",
+        serde_json::json!({ "pageId": helper_page }),
+    );
+    if let Some(page_id) = original {
+        let _ = call_mcp_tool(
+            config_path,
+            "select_page",
+            serde_json::json!({ "pageId": page_id, "bringToFront": false }),
+        );
+    }
+    let result = result?;
+    if result["ok"].as_bool() == Some(true) {
+        Ok(())
+    } else {
+        Err(result["error"]
+            .as_str()
+            .unwrap_or("unknown error")
+            .to_string())
+    }
+}
+
+/// The model the latest M365 reply reports in its retry button, e.g. "自動".
+fn m365_used_model(config_path: &str) -> Option<String> {
+    let selector = serde_json::to_string(Provider::M365.assistant_selector()).ok()?;
+    call_m365_helper(config_path, &format!("usedModel(document, {selector})"))
+        .ok()?
+        .as_str()
+        .filter(|model| !model.is_empty())
+        .map(str::to_string)
+}
+
 /// Remove every attachment from the M365 composer so that files left over from
 /// an earlier run are never sent with another prompt.
 fn clear_m365_attachments(config_path: &str) -> Result<(), String> {
@@ -7908,6 +8091,9 @@ fn switch_model(
 ) -> Result<(), String> {
     if model.trim().is_empty() {
         return Err("Empty model name".to_string());
+    }
+    if provider == Provider::M365 {
+        return switch_m365_model(config_path, model.trim(), verbose);
     }
     if provider != Provider::Claude {
         return switch_semantic_option(
@@ -9988,7 +10174,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     .and_then(|url_val| parse_script_result(&url_val).ok())
     .and_then(|u| u.as_str().map(|s| s.to_string()));
 
-    if let Some(url) = url_opt {
+    if let Some(url) = &url_opt {
         if provider == Provider::M365 {
             // Keep stdout limited to the reply itself.
             println!();
@@ -9997,6 +10183,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("\n🌐 \x1b[1mThread Link:\x1b[0m \x1b[4;36m{}\x1b[0m", url);
         } else {
             println!("\nThread Link: {}", url);
+        }
+    }
+    if provider == Provider::M365
+        && let Some(model) = m365_used_model(&config_path)
+    {
+        eprintln!("Model: {model}");
+    }
+    // Filing the conversation is a convenience: a failure never discards the reply.
+    if provider == Provider::M365
+        && finished
+        && let (Some(project), Some(url)) = (cli.project.as_deref(), url_opt.as_deref())
+    {
+        match move_m365_to_project(&config_path, url, project.trim()) {
+            Ok(()) => eprintln!("Project: {}", project.trim()),
+            Err(e) => eprintln!(
+                "Warning: could not move the conversation to project '{}': {}",
+                project.trim(),
+                e
+            ),
         }
     }
 

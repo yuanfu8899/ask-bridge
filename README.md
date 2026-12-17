@@ -168,18 +168,23 @@ ask-bridge --provider m365 "用一句話解釋量子計算"
 ask-bridge --provider m365 "再說得更簡單一點"          # 沿用同一對話
 ask-bridge --provider m365 --new "換一個主題"
 ask-bridge --session-url "https://copilot.cloud.microsoft/chat/conversation/<id>" "請繼續"
+ask-bridge --provider m365 --new --model "Opus 5.5" "換一個模型問"
+ask-bridge --provider m365 --new --project "期末報告" "整理這週的進度"   # 收進專案
 ```
 
 | 功能 | m365 |
 | --- | --- |
-| `login`、提問、沿用對話、`--new`、`--session`、stdin、`--timeout`、`-o`、`--image`、`--file` | 支援 |
-| `--model`、`--reasoning`、`--temporary`、`--image-output`、`batch` | 尚未支援，會直接報錯，不會送出問題 |
+| `login`、提問、沿用對話、`--new`、`--session`、stdin、`--timeout`、`-o`、`--image`、`--file`、`--model`、`--project` | 支援 |
+| `--reasoning`、`--temporary`、`--image-output`、`batch` | 尚未支援，會直接報錯，不會送出問題 |
 
-- stdout 只輸出回覆本文；`Thread Link` 改寫到 stderr。引用標記與來源按鈕不會輸出，內文連結會保留。
+- stdout 只輸出回覆本文；`Thread Link` 與實際回答的模型（`Model:`）寫到 stderr。引用標記與來源按鈕不會輸出，內文連結會保留。
+- `--model` 每次從網頁的模型選單讀取選項，可用完整名稱（`Opus 5.5`）、可辨識的部分（`opus`）或 `auto`、`quick`、`deep`；思考模式（快速回應、深度思考）也在這個選單裡，所以不使用 `--reasoning`。名稱不明確或不存在時會列出可用模型，不會送出問題。
+- `--project <名稱>` 在回覆完成後，透過側邊欄的「移至專案」把對話收進 Copilot 專案；專案不存在時會建立，已在專案裡則不動。這一步在暫時開啟的分頁執行，完成後關閉。收納失敗只會在 stderr 印出 `Warning:`，回覆照常輸出、結束碼不變；成功時印出 `Project:`。
+- `--session-url` 指向已開著的對話分頁時會直接沿用該分頁，不另開新分頁。
 - 附件會由 Copilot 網頁複製一份到你的公司或學校 OneDrive。任何附件不被接受或上傳失敗時會報錯，不會送出問題。
 - 目前只在繁體中文介面驗證過。
 - Windows PowerShell 5.1 預設會把管線中的中文變成 `?`，請先執行 `$OutputEncoding = [Text.UTF8Encoding]::new($false)`。
-- 網站改版導致失效時：輸入框、送出與停止按鈕、登入偵測的選擇器在 `src/main.rs` 的 `impl Provider`（`Provider::M365`），回覆完成判斷、內容擷取與附件狀態在 `src/m365-response.cjs`。
+- 網站改版導致失效時：輸入框、送出與停止按鈕、登入偵測的選擇器在 `src/main.rs` 的 `impl Provider`（`Provider::M365`），回覆完成判斷、內容擷取、附件狀態、模型選單與專案收納在 `src/m365-response.cjs`。
 
 #### 全域 provider 設定
 
