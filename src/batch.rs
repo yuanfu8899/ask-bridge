@@ -127,8 +127,9 @@ fn parse_provider_name(name: &str, line_no: usize) -> Result<Provider, String> {
         "chatgpt" => Ok(Provider::ChatGpt),
         "gemini" => Ok(Provider::Gemini),
         "claude" => Ok(Provider::Claude),
+        "m365" => Ok(Provider::M365),
         other => Err(format!(
-            "line {}: unsupported provider \"{}\" (expected chatgpt, gemini or claude)",
+            "line {}: unsupported provider \"{}\" (expected chatgpt, gemini, claude or m365)",
             line_no, other
         )),
     }
@@ -1158,6 +1159,9 @@ fn validate_job_preflight(
         provider = session_provider;
         session_url = Some(url);
     }
+    if provider == Provider::M365 {
+        return Err("Microsoft 365 Copilot does not support batch yet".to_string());
+    }
     if provider == Provider::Gemini && !job.images.is_empty() {
         return Err(
             "Gemini image attachments are not supported yet; use \"files\" for Gemini".to_string(),
@@ -1636,6 +1640,21 @@ mod tests {
             err
         );
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn m365_jobs_are_rejected_however_the_provider_is_chosen() {
+        let chosen_by_job = "{\"prompt\":\"x\",\"provider\":\"m365\"}";
+        let chosen_by_url = "{\"prompt\":\"x\",\"session\":\"https://copilot.cloud.microsoft/chat/conversation/abc\"}";
+        for (line, default_provider) in [
+            (chosen_by_job, Provider::ChatGpt),
+            (chosen_by_url, Provider::ChatGpt),
+            ("{\"prompt\":\"x\"}", Provider::M365),
+        ] {
+            let job = parse_jobs_jsonl(line).unwrap().remove(0);
+            let err = validate_job_preflight(&job, default_provider).unwrap_err();
+            assert!(err.contains("batch"), "unexpected error: {}", err);
+        }
     }
 
     #[test]

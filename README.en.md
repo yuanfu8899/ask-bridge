@@ -29,7 +29,7 @@ With the default browser backend, `ask-bridge` operates inside a real Chrome bro
 ## 🌟 Key Features
 
 - **🦀 100% Rust Core**: Extremely fast, lightweight, and compile-once, run-anywhere binary.
-- **Multi-provider support**: Choose ChatGPT, Gemini, or Claude with `--provider chatgpt|gemini|claude`.
+- **Multi-provider support**: Choose ChatGPT, Gemini, Claude, or Microsoft 365 Copilot with `--provider chatgpt|gemini|claude|m365`.
 - **Global provider config**: Set the default provider in `~/.config/ask-bridge/config.json`; CLI `--provider` overrides the config file.
 - **🌐 Real Browser Automation**: Directly interacts with Chrome on port `9223` (isolated debug profile).
 - **🔒 Persistent Login**: Uses a dedicated local profile directory (`~/.config/ask-bridge/chrome-profile`) so you never lose your login state.
@@ -147,11 +147,12 @@ Before sending prompts, you need to log in to the selected provider. ChatGPT is 
 ask-bridge login
 ```
 
-For Gemini or Claude:
+For Gemini, Claude, or Microsoft 365 Copilot:
 
 ```bash
 ask-bridge --provider gemini login
 ask-bridge --provider claude login
+ask-bridge --provider m365 login
 ```
 
 - This will automatically launch Google Chrome with a dedicated, persistent debug profile.
@@ -160,6 +161,8 @@ ask-bridge --provider claude login
 - If login is not detected within `--timeout` seconds (default: 300), it will warn you to verify the result and retry.
 
 #### Global Provider Config
+
+**Microsoft 365 Copilot (`m365`)** works with a work or school account that can open <https://m365.cloud.microsoft/chat>. It supports `login`, prompts, follow-ups, `--new`, `--session`, stdin, `--timeout`, and `-o`. `--model`, `--reasoning`, `--temporary`, `--image`, `--file`, `--image-output`, and `batch` are not supported yet and fail with an explicit error. Only the reply goes to stdout; the thread link goes to stderr. So far it has been verified only with the Traditional Chinese UI.
 
 To use Gemini or Claude by default when `--provider` is not specified:
 
@@ -390,7 +393,7 @@ ask-bridge close
 
 | Setting | Meaning |
 | --- | --- |
-| `--provider chatgpt\|gemini\|claude` | Selects the AI service. SIWC currently supports ChatGPT only. |
+| `--provider chatgpt\|gemini\|claude\|m365` | Selects the AI service. SIWC currently supports ChatGPT only. |
 | `--backend browser\|siwc` | Selects the backend for this invocation and overrides the saved preference. |
 | `config --chatgpt-backend siwc` | Saves the default ChatGPT backend. `--chatgpt-backend` is not an alias for `--backend`; it only takes effect with `config`. |
 | Usage source | ChatGPT Work/Codex plan usage or credits, rather than API-key billing. |
@@ -511,7 +514,7 @@ Precedence is `--backend` > `chatgptBackend` in `config.json` > `browser`. Savin
 
 | Feature | Browser backend | SIWC backend |
 | --- | --- | --- |
-| Services | ChatGPT, Gemini, Claude | ChatGPT only |
+| Services | ChatGPT, Gemini, Claude, Microsoft 365 Copilot | ChatGPT only |
 | Sign-in and transport | Website login, Chrome/CDP/MCP | OAuth; HTTP/SSE for questions |
 | Single-turn text, stdin, `-o` | Supported | Supported |
 | Model selection | Web model menu | Account API model catalog |

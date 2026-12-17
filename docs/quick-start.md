@@ -59,6 +59,14 @@ ask-bridge --provider claude login
 
 在瀏覽器視窗登入 claude.ai 後，回到終端機按 Enter。
 
+若要登入 Microsoft 365 Copilot（支援範圍見 [README](../README.md#microsoft-365-copilotm365)）：
+
+```sh
+ask-bridge --provider m365 login
+```
+
+在瀏覽器視窗完成登入與 MFA 後，工具會自動偵測。
+
 ## 全域 provider 設定
 
 若希望未指定 `--provider` 時預設使用 Gemini 或 Claude，可執行：

@@ -66,6 +66,8 @@ enum Provider {
     Gemini,
     #[value(name = "claude")]
     Claude,
+    #[value(name = "m365")]
+    M365,
 }
 
 impl Provider {
@@ -74,6 +76,7 @@ impl Provider {
             "chatgpt" | "chat-gpt" | "chat_gpt" => Some(Provider::ChatGpt),
             "gemini" => Some(Provider::Gemini),
             "claude" | "claude-ai" | "claude_ai" | "claudeai" => Some(Provider::Claude),
+            "m365" => Some(Provider::M365),
             _ => None,
         }
     }
@@ -83,6 +86,7 @@ impl Provider {
             Provider::ChatGpt => "ChatGPT",
             Provider::Gemini => "Gemini",
             Provider::Claude => "Claude",
+            Provider::M365 => "Microsoft 365 Copilot",
         }
     }
 
@@ -91,6 +95,7 @@ impl Provider {
             Provider::ChatGpt => "https://chatgpt.com/",
             Provider::Gemini => "https://gemini.google.com/app",
             Provider::Claude => "https://claude.ai/new",
+            Provider::M365 => "https://m365.cloud.microsoft/chat",
         }
     }
 
@@ -104,13 +109,15 @@ impl Provider {
             Provider::ChatGpt => "https://chatgpt.com/?temporary-chat=true",
             Provider::Gemini => "https://gemini.google.com/app",
             Provider::Claude => "https://claude.ai/new",
+            // `--temporary` is rejected for M365 before a browser is opened.
+            Provider::M365 => "https://m365.cloud.microsoft/chat",
         }
     }
 
     /// The provider's own name for its temporary mode.
     fn temporary_mode_name(self) -> &'static str {
         match self {
-            Provider::ChatGpt | Provider::Gemini => "Temporary chat",
+            Provider::ChatGpt | Provider::Gemini | Provider::M365 => "Temporary chat",
             Provider::Claude => "Incognito chat",
         }
     }
@@ -129,6 +136,8 @@ impl Provider {
             "chatgpt.com" | "www.chatgpt.com" => Some(Provider::ChatGpt),
             "gemini.google.com" => Some(Provider::Gemini),
             "claude.ai" | "www.claude.ai" => Some(Provider::Claude),
+            // The home URL redirects to copilot.cloud.microsoft.
+            "m365.cloud.microsoft" | "copilot.cloud.microsoft" => Some(Provider::M365),
             _ => None,
         }
     }
@@ -138,6 +147,9 @@ impl Provider {
             Provider::ChatGpt => format!("https://chatgpt.com/c/{session_id}"),
             Provider::Gemini => format!("https://gemini.google.com/app/{session_id}"),
             Provider::Claude => format!("https://claude.ai/chat/{session_id}"),
+            Provider::M365 => {
+                format!("https://copilot.cloud.microsoft/chat/conversation/{session_id}")
+            }
         }
     }
 
@@ -154,6 +166,7 @@ impl Provider {
             Provider::ChatGpt => "c",
             Provider::Gemini => "app",
             Provider::Claude => "chat",
+            Provider::M365 => "conversation",
         };
 
         path_segments
@@ -191,6 +204,22 @@ impl Provider {
                            document.querySelector('[data-testid="login-with-google"]') !== null ||
                            window.location.pathname.startsWith('/login') ||
                            /Sign in|登入/.test(document.body.innerText || '');
+                }"#
+            }
+            // An existing conversation is ready only once its history has
+            // rendered; otherwise an old reply would be counted as a new one.
+            // Silent sign-in also passes through Microsoft's login host, so
+            // that host is ready only when it shows something to interact with.
+            Provider::M365 => {
+                r#"() => {
+                    const isVisible = (el) => el.getClientRects().length > 0;
+                    if (!/^(m365|copilot)\.cloud\.microsoft$/i.test(window.location.hostname)) {
+                        return document.readyState === 'complete' &&
+                            Array.from(document.querySelectorAll('input:not([type="hidden"]), [role="button"]')).some(isVisible);
+                    }
+                    if (!document.querySelector('.fai-EditorInput__input[contenteditable="true"]')) return false;
+                    return !/\/chat\/conversation\//i.test(window.location.pathname) ||
+                        document.querySelector('.fai-CopilotMessage') !== null;
                 }"#
             }
         }
@@ -346,6 +375,23 @@ impl Provider {
                     };
                 }"#
             }
+            Provider::M365 => {
+                r#"async () => {
+                    const readSignals = () => ({
+                        account: document.querySelector('#user-account-avatar') !== null,
+                        auth_control: false,
+                        auth_path: !/^(m365|copilot)\.cloud\.microsoft$/i.test(window.location.hostname),
+                        composer: document.querySelector('.fai-EditorInput__input[contenteditable="true"]') !== null
+                    });
+                    let signals = readSignals();
+                    const deadline = Date.now() + 5000;
+                    while (!signals.account && !signals.auth_path && Date.now() < deadline) {
+                        await new Promise((resolve) => setTimeout(resolve, 250));
+                        signals = readSignals();
+                    }
+                    return { ...signals, stable: true };
+                }"#
+            }
         }
     }
 
@@ -356,6 +402,7 @@ impl Provider {
             }
             Provider::Gemini => "model-response",
             Provider::Claude => ".font-claude-response",
+            Provider::M365 => ".fai-CopilotMessage",
         }
     }
 
@@ -366,6 +413,7 @@ impl Provider {
             }
             Provider::Gemini => "model-response",
             Provider::Claude => ".font-claude-response",
+            Provider::M365 => ".fai-CopilotMessage",
         }
     }
 
@@ -376,6 +424,7 @@ impl Provider {
                 "message-content, .markdown, structured-content-container.model-response-text"
             }
             Provider::Claude => ".standard-markdown, .font-claude-response-body",
+            Provider::M365 => "[data-testid=\"markdown-reply\"]",
         }
     }
 
@@ -399,6 +448,13 @@ impl Provider {
                     "div[contenteditable=\"true\"][data-testid=\"chat-input\"]",
                     "div[contenteditable=\"true\"].ProseMirror",
                     "div[aria-label*=\"Claude\"][contenteditable=\"true\"]"
+                ]"#
+            }
+            // Code blocks in replies are also role="textbox", so match the
+            // composer by its own class.
+            Provider::M365 => {
+                r#"[
+                    ".fai-EditorInput__input[contenteditable=\"true\"]"
                 ]"#
             }
         }
@@ -432,6 +488,13 @@ impl Provider {
                     "button[aria-label*=\"傳送\"]"
                 ]"#
             }
+            Provider::M365 => {
+                r#"[
+                    "button[aria-label=\"傳送\"]",
+                    "button[aria-label=\"Send\"]",
+                    "button[aria-label=\"发送\"]"
+                ]"#
+            }
         }
     }
 
@@ -460,6 +523,13 @@ impl Provider {
                     "button[aria-label*=\"停止\"]"
                 ]"#
             }
+            Provider::M365 => {
+                r#"[
+                    "button[aria-label=\"停止產生\"]",
+                    "button[aria-label=\"Stop generating\"]",
+                    "button[aria-label=\"停止生成\"]"
+                ]"#
+            }
         }
     }
 }
@@ -470,6 +540,7 @@ impl fmt::Display for Provider {
             Provider::ChatGpt => write!(f, "chatgpt"),
             Provider::Gemini => write!(f, "gemini"),
             Provider::Claude => write!(f, "claude"),
+            Provider::M365 => write!(f, "m365"),
         }
     }
 }
@@ -572,6 +643,15 @@ fn resolve_selection_plan(
         return Err("Empty reasoning value".to_string());
     }
 
+    if provider == Provider::M365 {
+        if model.is_some() {
+            return Err("Microsoft 365 Copilot does not support --model yet".to_string());
+        }
+        if raw_reasoning.is_some() {
+            return Err("Microsoft 365 Copilot does not support --reasoning yet".to_string());
+        }
+    }
+
     let explicit_reasoning = match (provider, raw_reasoning) {
         (_, None) => None,
         (Provider::ChatGpt, Some(value)) => Some(parse_chatgpt_reasoning(value).ok_or_else(|| {
@@ -588,12 +668,13 @@ fn resolve_selection_plan(
                     .to_string(),
             );
         }
+        (Provider::M365, Some(_)) => unreachable!("rejected above"),
     };
 
     let legacy_reasoning = match (provider, model.as_deref()) {
         (Provider::ChatGpt, Some(value)) => parse_chatgpt_reasoning(value),
         (Provider::Gemini, Some(value)) => parse_gemini_reasoning(value),
-        (Provider::Claude, _) | (_, None) => None,
+        (Provider::Claude | Provider::M365, _) | (_, None) => None,
     };
 
     if explicit_reasoning.is_some() && legacy_reasoning.is_some() {
@@ -668,7 +749,7 @@ fn parse_chatgpt_agent_prompt(prompt: &str) -> Option<ChatGptAgentPrompt<'_>> {
 #[command(name = "ask-bridge")]
 #[command(version = "0.4.0")]
 #[command(disable_version_flag = true)]
-#[command(about = "AI browser CLI - Ask ChatGPT, Gemini or Claude from your Terminal with your subscription", long_about = None)]
+#[command(about = "AI browser CLI - Ask ChatGPT, Gemini, Claude or Microsoft 365 Copilot from your Terminal with your subscription", long_about = None)]
 struct Cli {
     #[command(subcommand)]
     command: Option<Commands>,
@@ -777,7 +858,7 @@ struct Cli {
     model: Option<String>,
 
     /// Select provider-specific reasoning separately from the model.
-    /// ChatGPT: auto, instant, medium, high, xhigh. Gemini: extended. Claude: unsupported.
+    /// ChatGPT: auto, instant, medium, high, xhigh. Gemini: extended. Claude and M365: unsupported.
     #[arg(long = "reasoning", value_name = "REASONING")]
     reasoning: Option<String>,
 }
@@ -1419,7 +1500,9 @@ fn run_config_command(
         Some(backend) => println!("Configured ChatGPT backend: {}", backend.as_config_value()),
         None => println!("ChatGPT backend: browser (default)"),
     }
-    println!("Set default provider with: ask-bridge config --provider <chatgpt|gemini|claude>");
+    println!(
+        "Set default provider with: ask-bridge config --provider <chatgpt|gemini|claude|m365>"
+    );
     println!("Set ChatGPT backend with: ask-bridge config --chatgpt-backend <browser|siwc>");
     println!(
         "Set browser with: ask-bridge config --browser-path <PATH> [--browser-profile-dir <DIR>]"
@@ -1524,7 +1607,7 @@ fn resolve_session_target(
 
     if let Ok(url) = Url::parse(session) {
         let session_provider = Provider::from_url(url.as_str()).ok_or_else(|| {
-            "Session URL must use HTTPS and belong to chatgpt.com, gemini.google.com, or claude.ai"
+            "Session URL must use HTTPS and belong to chatgpt.com, gemini.google.com, claude.ai, or m365.cloud.microsoft"
                 .to_string()
         })?;
         if !session_provider.owns_conversation_url(&url) {
@@ -3639,6 +3722,23 @@ fn validate_provider_feature_support(provider: Provider, cli: &Cli) -> Result<()
         );
     }
 
+    if provider == Provider::M365 {
+        for (used, flag) in [
+            (cli.temporary, "--temporary"),
+            (!cli.images.is_empty(), "--image"),
+            (!cli.files.is_empty(), "--file"),
+            (cli.image_output.is_some(), "--image-output"),
+        ] {
+            if used {
+                return Err(format!(
+                    "{} does not support {} yet",
+                    provider.display_name(),
+                    flag
+                ));
+            }
+        }
+    }
+
     Ok(())
 }
 
@@ -4714,6 +4814,92 @@ mod tests {
             find_snapshot_uid(snapshot, &["上傳檔案"], &["雲端"]),
             Some("1_11".to_string())
         );
+    }
+
+    #[test]
+    fn m365_provider_is_recognized_by_name_and_host() {
+        let cli = Cli::try_parse_from(["ask-bridge", "--provider", "m365", "hello"]).unwrap();
+        assert_eq!(cli.provider, Some(Provider::M365));
+        assert_eq!(Provider::from_config_value("m365"), Some(Provider::M365));
+        for url in [
+            "https://m365.cloud.microsoft/chat",
+            "https://copilot.cloud.microsoft/home?es=1",
+        ] {
+            assert!(Provider::M365.owns_url(url), "{url}");
+        }
+        assert!(!Provider::M365.owns_url("https://login.microsoftonline.com/"));
+    }
+
+    #[test]
+    fn m365_resolves_conversation_ids_and_urls() {
+        let expected = "https://copilot.cloud.microsoft/chat/conversation/abc-123";
+        for session in ["abc-123", expected] {
+            assert_eq!(
+                resolve_session_target(Provider::M365, true, session).unwrap(),
+                (Provider::M365, expected.to_string())
+            );
+        }
+        for invalid in [
+            "https://copilot.cloud.microsoft/home",
+            "https://copilot.cloud.microsoft/chat/conversation/",
+        ] {
+            assert!(resolve_session_target(Provider::M365, true, invalid).is_err());
+        }
+    }
+
+    #[test]
+    fn m365_rejects_unsupported_features() {
+        for extra in [
+            vec!["--temporary"],
+            vec!["--image", "a.png"],
+            vec!["--file", "a.txt"],
+            vec!["--image-output", "out"],
+        ] {
+            let args = ["ask-bridge", "hello"].iter().chain(extra.iter());
+            let cli = Cli::try_parse_from(args).unwrap();
+            let error = validate_provider_feature_support(Provider::M365, &cli).unwrap_err();
+            assert!(error.contains(extra[0]), "{error}");
+        }
+        assert!(resolve_selection_plan(Provider::M365, Some("x"), None).is_err());
+        assert!(resolve_selection_plan(Provider::M365, None, Some("high")).is_err());
+        assert!(resolve_selection_plan(Provider::M365, None, None).is_ok());
+    }
+
+    #[test]
+    fn m365_login_state_uses_account_and_auth_host() {
+        let signals = |account, auth_path| LoginSignals {
+            account,
+            auth_control: false,
+            auth_path,
+            composer: true,
+            stable: true,
+        };
+        assert_eq!(
+            signals(true, false).state(Provider::M365),
+            LoginState::LoggedIn
+        );
+        assert_eq!(
+            signals(false, true).state(Provider::M365),
+            LoginState::LoggedOut
+        );
+    }
+
+    #[test]
+    fn m365_selectors_are_valid_json_and_scripts_embed_helper() {
+        for json in [
+            Provider::M365.composer_selectors_json(),
+            Provider::M365.send_button_selectors_json(),
+            Provider::M365.stop_button_selectors_json(),
+        ] {
+            assert!(
+                !serde_json::from_str::<Vec<String>>(json)
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        let script = response_check_script(Provider::M365, 3).unwrap();
+        assert!(script.contains("AskBridgeM365Response.inspectResponse"));
+        assert!(script.contains("initialAssistantCount: 3"));
     }
 
     #[test]
@@ -5970,6 +6156,20 @@ fn response_check_script(
     let stop_selectors = provider.stop_button_selectors_json();
     let assistant_selector = serde_json::to_string(provider.assistant_selector())
         .map_err(|e| format!("Failed to serialize assistant selector: {}", e))?;
+    if provider == Provider::M365 {
+        let helper = include_str!("m365-response.cjs");
+        return Ok(format!(
+            r#"() => {{
+                {helper}
+                window.__ask_bridge_m365_state = window.__ask_bridge_m365_state || {{}};
+                return globalThis.AskBridgeM365Response.inspectResponse(document, {{
+                    assistantSelector: {assistant_selector},
+                    stopSelectors: {stop_selectors},
+                    initialAssistantCount: {initial_assistant_count}
+                }}, window.__ask_bridge_m365_state, Date.now());
+            }}"#
+        ));
+    }
     let image_progress_helper = include_str!("image-progress.cjs");
     let response_check_js = r###"() => {
                 __IMAGE_PROGRESS_HELPER__
@@ -6075,7 +6275,33 @@ fn poll_response_once(
     Ok(parse_script_result(&res).ok())
 }
 
+/// Convert the latest M365 Copilot reply to Markdown from the page itself. The
+/// generic scraper does not cover its tables and code block widgets.
+fn extract_m365_markdown(config_path: &str) -> Result<String, String> {
+    let selector = serde_json::to_string(Provider::M365.latest_response_selector())
+        .map_err(|e| format!("Failed to serialize response selector: {}", e))?;
+    let helper = include_str!("m365-response.cjs");
+    let js = format!(
+        "() => {{\n{helper}\nreturn globalThis.AskBridgeM365Response.extractLatestResponse(document, {selector});\n}}"
+    );
+    let res = call_mcp_tool(
+        config_path,
+        "evaluate_script",
+        serde_json::json!({ "function": js }),
+    )?;
+    match parse_script_result(&res)?.as_str() {
+        Some(content) if !content.is_empty() => Ok(content.to_string()),
+        _ => Err(format!(
+            "No assistant message found on {} page",
+            Provider::M365.display_name()
+        )),
+    }
+}
+
 fn copy_latest_markdown(config_path: &str, provider: Provider) -> Result<String, String> {
+    if provider == Provider::M365 {
+        return extract_m365_markdown(config_path);
+    }
     match copy_latest_markdown_via_clipboard(config_path, provider) {
         Ok(content) if provider == Provider::ChatGpt => {
             // ChatGPT's copy button joins CodeMirror lines without newlines and
@@ -6729,6 +6955,10 @@ fn download_images_from_latest_message(
     initial_assistant_count: Option<usize>,
     verbose: bool,
 ) -> Result<(), String> {
+    // Image output is not supported for M365 Copilot yet.
+    if provider == Provider::M365 {
+        return Ok(());
+    }
     if verbose {
         println!("Checking for generated images in the latest assistant response...");
     }
@@ -7013,6 +7243,7 @@ fn upload_attachments_via_file_chooser(
             Provider::ChatGpt => find_snapshot_uid(&snapshot, &["attach"], &["settings", "menu"]),
             Provider::Claude => find_snapshot_uid(&snapshot, &["attach"], &["settings", "menu"])
                 .or_else(|| find_snapshot_uid(&snapshot, &["upload"], &["drive"])),
+            Provider::M365 => None,
         }
         .ok_or_else(|| {
             format!(
@@ -7040,6 +7271,7 @@ fn upload_attachments_via_file_chooser(
                 find_snapshot_uid(&snapshot, &["upload", "file"], &["drive", "connect"])
                     .or_else(|| find_snapshot_uid(&snapshot, &["file"], &["drive", "connect"]))
             }
+            Provider::M365 => None,
         }
         .unwrap_or_else(|| menu_uid.clone());
 
@@ -9660,7 +9892,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     .and_then(|u| u.as_str().map(|s| s.to_string()));
 
     if let Some(url) = url_opt {
-        if is_terminal {
+        if provider == Provider::M365 {
+            // Keep stdout limited to the reply itself.
+            println!();
+            eprintln!("Thread Link: {}", url);
+        } else if is_terminal {
             println!("\n🌐 \x1b[1mThread Link:\x1b[0m \x1b[4;36m{}\x1b[0m", url);
         } else {
             println!("\nThread Link: {}", url);

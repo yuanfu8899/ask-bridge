@@ -1,6 +1,6 @@
 # Ask Bridge 🦀
 
-`ask-bridge` 是以 Rust 撰寫的輕量命令列工具，可透過真實 Chrome 瀏覽器自動操作 ChatGPT、Gemini 與 Claude。它使用 Model Context Protocol MCP 與 Chrome DevTools Protocol CDP，並透過內建的 `doggy8088/mcp-cli` Rust library dependency 搭配 `chrome-devtools-mcp` 控制 Chrome、輸入 prompt、送出訊息，並將回覆輸出到終端機。未設定全域 provider 時預設使用 ChatGPT，可用 `--provider gemini`、`--provider claude` 或全域設定檔切換 provider。
+`ask-bridge` 是以 Rust 撰寫的輕量命令列工具，可透過真實 Chrome 瀏覽器自動操作 ChatGPT、Gemini 與 Claude。它使用 Model Context Protocol MCP 與 Chrome DevTools Protocol CDP，並透過內建的 `doggy8088/mcp-cli` Rust library dependency 搭配 `chrome-devtools-mcp` 控制 Chrome、輸入 prompt、送出訊息，並將回覆輸出到終端機。未設定全域 provider 時預設使用 ChatGPT，可用 `--provider gemini`、`--provider claude`、`--provider m365`（Microsoft 365 Copilot）或全域設定檔切換 provider。
 
 ## 設計意圖
 
@@ -28,7 +28,7 @@
 ## 主要功能
 
 - **100% Rust 核心**：快速、輕量，編譯後即可執行。
-- **多 provider 支援**：使用 `--provider chatgpt|gemini|claude` 選擇 ChatGPT、Gemini 或 Claude。
+- **多 provider 支援**：使用 `--provider chatgpt|gemini|claude|m365` 選擇 ChatGPT、Gemini、Claude 或 Microsoft 365 Copilot。
 - **全域 provider 設定**：可在 `~/.config/ask-bridge/config.json` 指定預設 provider，CLI 的 `--provider` 會覆蓋設定檔。
 - **可指定瀏覽器**：可用 `--browser-path`、環境變數 `ASK_BRIDGE_BROWSER_PATH` 或設定檔 `browserPath` 改用 ego lite、Brave、Edge、Chromium 等 Chromium 系列瀏覽器，並依瀏覽器使用獨立 profile。
 - **真實瀏覽器自動化**：直接控制監聽 `9223` port 的 Chrome debug profile。
@@ -141,11 +141,12 @@ npx skills add doggy8088/ask-bridge --skill ask-bridge --agent codex --global
 ask-bridge login
 ```
 
-若要登入 Gemini 或 Claude：
+若要登入 Gemini、Claude 或 Microsoft 365 Copilot：
 
 ```bash
 ask-bridge --provider gemini login
 ask-bridge --provider claude login
+ask-bridge --provider m365 login
 ```
 
 此命令會：
@@ -156,6 +157,28 @@ ask-bridge --provider claude login
 - 本工具會每秒自動偵測登入狀態，不需要你回到終端機按 Enter；若超過 `--timeout`（預設 300 秒）仍未偵測到登入完成，會提醒你再確認一次。
 
 此流程通常只需要執行一次。
+
+#### Microsoft 365 Copilot（`m365`）
+
+使用可在瀏覽器開啟 <https://m365.cloud.microsoft/chat> 的公司或學校帳號，登入（含 MFA）需在 Chrome 視窗手動完成：
+
+```bash
+ask-bridge --provider m365 login
+ask-bridge --provider m365 "用一句話解釋量子計算"
+ask-bridge --provider m365 "再說得更簡單一點"          # 沿用同一對話
+ask-bridge --provider m365 --new "換一個主題"
+ask-bridge --session-url "https://copilot.cloud.microsoft/chat/conversation/<id>" "請繼續"
+```
+
+| 功能 | m365 |
+| --- | --- |
+| `login`、提問、沿用對話、`--new`、`--session`、stdin、`--timeout`、`-o` | 支援 |
+| `--model`、`--reasoning`、`--temporary`、`--image`、`--file`、`--image-output`、`batch` | 尚未支援，會直接報錯，不會送出問題 |
+
+- stdout 只輸出回覆本文；`Thread Link` 改寫到 stderr。引用標記與來源按鈕不會輸出，內文連結會保留。
+- 目前只在繁體中文介面驗證過。
+- Windows PowerShell 5.1 預設會把管線中的中文變成 `?`，請先執行 `$OutputEncoding = [Text.UTF8Encoding]::new($false)`。
+- 網站改版導致失效時：輸入框、送出與停止按鈕、登入偵測的選擇器在 `src/main.rs` 的 `impl Provider`（`Provider::M365`），回覆完成判斷與內容擷取在 `src/m365-response.cjs`。
 
 #### 全域 provider 設定
 
@@ -506,7 +529,7 @@ Cancelled）；任一工作未完成時結束代碼為 1。加上 `--fail-fast` 
 
 | 項目 | 說明 |
 | --- | --- |
-| `--provider chatgpt\|gemini\|claude` | 選擇 AI 服務。SIWC 目前僅適用 ChatGPT。 |
+| `--provider chatgpt\|gemini\|claude\|m365` | 選擇 AI 服務。SIWC 目前僅適用 ChatGPT。 |
 | `--backend browser\|siwc` | 選擇這次執行的傳輸方式，優先於設定檔。 |
 | `config --chatgpt-backend siwc` | 儲存 ChatGPT 的預設後端；`--chatgpt-backend` 不是 `--backend` 的別名，僅用於 `config`。 |
 | 額度來源 | 使用 ChatGPT Work／Codex 方案額度或 credits，不使用 API Key 計費來源。 |
@@ -627,7 +650,7 @@ ask-bridge config --chatgpt-backend browser
 
 | 功能 | Browser 後端 | SIWC 後端 |
 | --- | --- | --- |
-| 服務 | ChatGPT、Gemini、Claude | 僅 ChatGPT |
+| 服務 | ChatGPT、Gemini、Claude、Microsoft 365 Copilot | 僅 ChatGPT |
 | 登入與連線 | 網站登入、Chrome／CDP／MCP | OAuth；提問使用 HTTP／SSE |
 | 單次文字、stdin、`-o` | 支援 | 支援 |
 | 模型選擇 | 網頁模型選單 | 帳號 API 模型目錄 |
