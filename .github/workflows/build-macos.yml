@@ -1,0 +1,40 @@
+name: Build macOS
+
+# 只建置 macOS 執行檔並上傳成 artifact，不建立 release、不發布套件。
+on:
+  push:
+    branches:
+      - 'build/macos'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Build both architectures
+        env:
+          RUSTFLAGS: -C strip=symbols --remap-path-prefix=${{ github.workspace }}=/src
+        run: |
+          cargo build --release --locked --target aarch64-apple-darwin
+          cargo build --release --locked --target x86_64-apple-darwin
+      - name: Make a universal binary
+        run: |
+          mkdir -p dist
+          lipo -create -output dist/ask-bridge \
+            target/aarch64-apple-darwin/release/ask-bridge \
+            target/x86_64-apple-darwin/release/ask-bridge
+          codesign --force --sign - dist/ask-bridge
+          lipo -info dist/ask-bridge
+          dist/ask-bridge --version
+          shasum -a 256 dist/ask-bridge > dist/ask-bridge.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ask-bridge-macos-universal
+          path: dist/*
