@@ -38,7 +38,7 @@
 - **ChatGPT 生圖進度**：讀取網頁上的圖片生成百分比，配合生成狀態與圖片載入狀態判斷完成；終端機與 `--verbose` 可顯示進度。
 - **智慧分頁管理**：可重用既有 provider 分頁、聚焦分頁，或開啟新分頁，避免分頁過度增加。
 - **Pipe 與 stdin 支援**：支援透過 standard input 傳入 prompt，例如 `cat report.txt | ask-bridge "summarize this"`。
-- **圖片與文件上傳**：可透過 `--image` 附上圖片（支援 ChatGPT 與 Claude），或透過 `--file` 附上文件（PDF、Word、Excel、純文字、Markdown、JSON 等皆可），一次可指定多個檔案；Gemini 目前支援 `--file`，不支援 `--image` 圖片輸入。
+- **圖片與文件上傳**：可透過 `--image` 附上圖片（支援 ChatGPT、Claude 與 Microsoft 365 Copilot），或透過 `--file` 附上文件（PDF、Word、Excel、純文字、Markdown、JSON 等皆可），一次可指定多個檔案；Gemini 目前支援 `--file`，不支援 `--image` 圖片輸入。
 - **模型與推理模式切換**：使用 `--model` 選模型，並以 `--reasoning` 分別控制 ChatGPT 推理強度或 Gemini 延伸思考。
 - **接續既有對話**：使用 `--session`、`--session-id` 或 `--session-url` 指定既有對話，再從終端機送出新的 prompt。
 - **臨時聊天**：使用 `--temporary` 建立不保留於一般聊天歷史的臨時對話（ChatGPT／Gemini 的 Temporary Chat、Claude 的 Incognito Chat）；送出前會先確認已進入臨時模式，無法確認時直接中止、不送出問題。
@@ -172,13 +172,14 @@ ask-bridge --session-url "https://copilot.cloud.microsoft/chat/conversation/<id>
 
 | 功能 | m365 |
 | --- | --- |
-| `login`、提問、沿用對話、`--new`、`--session`、stdin、`--timeout`、`-o` | 支援 |
-| `--model`、`--reasoning`、`--temporary`、`--image`、`--file`、`--image-output`、`batch` | 尚未支援，會直接報錯，不會送出問題 |
+| `login`、提問、沿用對話、`--new`、`--session`、stdin、`--timeout`、`-o`、`--image`、`--file` | 支援 |
+| `--model`、`--reasoning`、`--temporary`、`--image-output`、`batch` | 尚未支援，會直接報錯，不會送出問題 |
 
 - stdout 只輸出回覆本文；`Thread Link` 改寫到 stderr。引用標記與來源按鈕不會輸出，內文連結會保留。
+- 附件會由 Copilot 網頁複製一份到你的公司或學校 OneDrive。任何附件不被接受或上傳失敗時會報錯，不會送出問題。
 - 目前只在繁體中文介面驗證過。
 - Windows PowerShell 5.1 預設會把管線中的中文變成 `?`，請先執行 `$OutputEncoding = [Text.UTF8Encoding]::new($false)`。
-- 網站改版導致失效時：輸入框、送出與停止按鈕、登入偵測的選擇器在 `src/main.rs` 的 `impl Provider`（`Provider::M365`），回覆完成判斷與內容擷取在 `src/m365-response.cjs`。
+- 網站改版導致失效時：輸入框、送出與停止按鈕、登入偵測的選擇器在 `src/main.rs` 的 `impl Provider`（`Provider::M365`），回覆完成判斷、內容擷取與附件狀態在 `src/m365-response.cjs`。
 
 #### 全域 provider 設定
 
@@ -374,7 +375,7 @@ cat src/main.rs | ask-bridge "這段 Rust code 有記憶體洩漏風險嗎？"
 
 #### 附上圖片
 
-使用 `--image` 附上一或多張本機圖片（可重複指定）。此功能目前支援 ChatGPT 與 Claude；Gemini 圖片輸入尚未支援，搭配 `--provider gemini` 使用會立即回報錯誤。
+使用 `--image` 附上一或多張本機圖片（可重複指定）。此功能目前支援 ChatGPT、Claude 與 Microsoft 365 Copilot；Gemini 圖片輸入尚未支援，搭配 `--provider gemini` 使用會立即回報錯誤。
 
 ```bash
 ask-bridge "請描述這張圖片的內容。" --image screenshot.png
@@ -386,7 +387,7 @@ ask-bridge --provider claude "請描述這張圖片的內容。" --image screens
 
 #### 附上文件
 
-使用 `--file` 附上一或多份本機文件（可重複指定），例如 PDF、Word、Excel、PowerPoint、純文字、Markdown、CSV、JSON、程式碼等。ChatGPT、Gemini 與 Claude 都支援此流程。
+使用 `--file` 附上一或多份本機文件（可重複指定），例如 PDF、Word、Excel、PowerPoint、純文字、Markdown、CSV、JSON、程式碼等。ChatGPT、Gemini、Claude 與 Microsoft 365 Copilot 都支援此流程。
 
 ```bash
 ask-bridge "請摘要這份 PDF 的重點。" --file report.pdf

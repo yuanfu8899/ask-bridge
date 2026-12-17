@@ -3725,8 +3725,6 @@ fn validate_provider_feature_support(provider: Provider, cli: &Cli) -> Result<()
     if provider == Provider::M365 {
         for (used, flag) in [
             (cli.temporary, "--temporary"),
-            (!cli.images.is_empty(), "--image"),
-            (!cli.files.is_empty(), "--file"),
             (cli.image_output.is_some(), "--image-output"),
         ] {
             if used {
@@ -4849,12 +4847,7 @@ mod tests {
 
     #[test]
     fn m365_rejects_unsupported_features() {
-        for extra in [
-            vec!["--temporary"],
-            vec!["--image", "a.png"],
-            vec!["--file", "a.txt"],
-            vec!["--image-output", "out"],
-        ] {
+        for extra in [vec!["--temporary"], vec!["--image-output", "out"]] {
             let args = ["ask-bridge", "hello"].iter().chain(extra.iter());
             let cli = Cli::try_parse_from(args).unwrap();
             let error = validate_provider_feature_support(Provider::M365, &cli).unwrap_err();
@@ -4863,6 +4856,14 @@ mod tests {
         assert!(resolve_selection_plan(Provider::M365, Some("x"), None).is_err());
         assert!(resolve_selection_plan(Provider::M365, None, Some("high")).is_err());
         assert!(resolve_selection_plan(Provider::M365, None, None).is_ok());
+    }
+
+    #[test]
+    fn m365_allows_image_and_file_attachments() {
+        let cli =
+            Cli::try_parse_from(["ask-bridge", "hello", "--image", "a.png", "--file", "a.pdf"])
+                .unwrap();
+        assert!(validate_provider_feature_support(Provider::M365, &cli).is_ok());
     }
 
     #[test]
@@ -7381,6 +7382,81 @@ fn mime_type_for_extension(ext: &str) -> &'static str {
     }
 }
 
+/// Call a function of the M365 page helper, e.g. `removeAttachment(document)`.
+fn call_m365_helper(config_path: &str, expression: &str) -> Result<Value, String> {
+    let helper = include_str!("m365-response.cjs");
+    let js =
+        format!("() => {{\n{helper}\nreturn globalThis.AskBridgeM365Response.{expression};\n}}");
+    let res = call_mcp_tool(
+        config_path,
+        "evaluate_script",
+        serde_json::json!({ "function": js }),
+    )?;
+    parse_script_result(&res)
+}
+
+/// Remove every attachment from the M365 composer so that files left over from
+/// an earlier run are never sent with another prompt.
+fn clear_m365_attachments(config_path: &str) -> Result<(), String> {
+    for _ in 0..60 {
+        if call_m365_helper(config_path, "removeAttachment(document)")?.as_u64() == Some(0) {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(250));
+    }
+    Err("Could not remove existing attachments from the composer".to_string())
+}
+
+/// Wait until M365 Copilot has accepted and fully uploaded every file. The page
+/// silently drops unsupported files, and enables the send button too early.
+fn wait_for_m365_attachments(config_path: &str, names: &[String]) -> Result<(), String> {
+    const ACCEPT_TIMEOUT: Duration = Duration::from_secs(15);
+    const UPLOAD_TIMEOUT: Duration = Duration::from_secs(180);
+    let names_json = serde_json::to_string(names)
+        .map_err(|e| format!("Failed to serialize attachment names: {}", e))?;
+    let expression = format!("inspectAttachments(document, {names_json})");
+    let started_at = Instant::now();
+    let mut ready_checks = 0;
+    loop {
+        let state = call_m365_helper(config_path, &expression)?;
+        let missing: Vec<&str> = state["missing"]
+            .as_array()
+            .map(|items| items.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let failures: Vec<&str> = state["failures"]
+            .as_array()
+            .map(|items| items.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        if !failures.is_empty() {
+            return Err(format!(
+                "Microsoft 365 Copilot reported an upload failure: {}. The prompt was not sent.",
+                failures.join(" ")
+            ));
+        }
+        let uploading = state["uploading"].as_bool().unwrap_or(true);
+        if missing.is_empty() && !uploading {
+            ready_checks += 1;
+            if ready_checks >= 2 {
+                return Ok(());
+            }
+        } else {
+            ready_checks = 0;
+        }
+        if !missing.is_empty() && started_at.elapsed() >= ACCEPT_TIMEOUT {
+            return Err(format!(
+                "Microsoft 365 Copilot did not accept: {} (unsupported file type, size or upload failure). The prompt was not sent.",
+                missing.join(", ")
+            ));
+        }
+        if started_at.elapsed() >= UPLOAD_TIMEOUT {
+            return Err(
+                "Timed out waiting for attachments to upload. The prompt was not sent.".to_string(),
+            );
+        }
+        thread::sleep(Duration::from_millis(500));
+    }
+}
+
 /// Upload local image and/or document files to the provider prompt composer using the
 /// best available provider-specific upload mechanism.
 /// Returns an error string if any attachment fails to upload.
@@ -7459,6 +7535,14 @@ fn upload_attachments_to_provider(
 
     let files_json_str = serde_json::to_string(&files_json)
         .map_err(|e| format!("Failed to serialize attachment data: {}", e))?;
+    if provider == Provider::M365 {
+        clear_m365_attachments(config_path)?;
+    }
+    // M365 validates the files itself, by extension as well as MIME type.
+    let preferred_input = match provider {
+        Provider::M365 => "document.querySelector('#upload-file-button') || ",
+        Provider::ChatGpt | Provider::Gemini | Provider::Claude => "",
+    };
     let composer_selectors = provider.composer_selectors_json();
     // Build JS without raw strings to avoid r#"..."# termination conflicts
     let js = "() => {\n".to_string()
@@ -7500,7 +7584,9 @@ fn upload_attachments_to_provider(
         + "                const top = mime.split('/')[0];\n"
         + "                return parts.some(p => p === '*/*' || p === mime || (p.endsWith('/*') && top && p === top + '/*'));\n"
         + "            };\n"
-        + "            const fileInput = fileInputs.find(i => fileObjects.every(f => accepts(i, f)))\n"
+        + &format!(
+            "            const fileInput = {preferred_input}fileInputs.find(i => fileObjects.every(f => accepts(i, f)))\n"
+        )
         + "                || fileInputs.find(i => !i.getAttribute('accept'))\n"
         + "                || fileInputs[0];\n"
         + "            if (fileInput) {\n"
@@ -7572,6 +7658,17 @@ fn upload_attachments_to_provider(
 
     if verbose {
         println!("Attachments attached successfully ({})", status);
+    }
+
+    if provider == Provider::M365 {
+        let names: Vec<String> = files_json
+            .iter()
+            .filter_map(|file| file["name"].as_str().map(str::to_string))
+            .collect();
+        return wait_for_m365_attachments(config_path, &names).inspect_err(|_| {
+            // Do not leave a partial upload behind for the next prompt.
+            let _ = clear_m365_attachments(config_path);
+        });
     }
 
     // Give the UI a moment to render the attachments before typing the prompt

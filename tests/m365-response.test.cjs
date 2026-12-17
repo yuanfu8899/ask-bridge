@@ -3,7 +3,14 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 
-const { SELECTORS, extractLatestResponse, inspectResponse, toMarkdown } = require('../src/m365-response.cjs');
+const {
+  SELECTORS,
+  extractLatestResponse,
+  inspectAttachments,
+  inspectResponse,
+  removeAttachment,
+  toMarkdown,
+} = require('../src/m365-response.cjs');
 
 const ASSISTANT = '.fai-CopilotMessage';
 const STOP = 'button[aria-label="停止產生"]';
@@ -108,6 +115,38 @@ test('waits longer when the action bar is missing', () => {
   poll(doc, state, 0);
   assert.equal(poll(doc, state, 14000).status, 'generating');
   assert.equal(poll(doc, state, 15000).status, 'done');
+});
+
+function chip(name, { uploading = false, failure = '', click = () => {} } = {}) {
+  const button = el('button', { 'aria-label': `移除 ${name}`, matches: [SELECTORS.attachmentRemove] });
+  button.click = click;
+  return el('div', { matches: [SELECTORS.attachment] },
+    ...(uploading ? [el('div', { matches: [SELECTORS.attachmentProgress] })] : []),
+    ...(failure ? [el('span', { matches: [SELECTORS.attachmentFailure] }, failure)] : []), button);
+}
+
+test('reports attachments that are uploading or missing', () => {
+  const doc = el('body', {}, chip('a.png', { uploading: true }), chip('筆記.md'));
+  assert.deepEqual(inspectAttachments(doc, ['a.png', '筆記.md']), { failures: [], missing: [], uploading: true });
+  assert.deepEqual(inspectAttachments(doc, ['筆記.md', 'x.zip']), { failures: [], missing: ['x.zip'], uploading: true });
+});
+
+test('reports a failed upload even though its chip stays', () => {
+  const doc = el('body', {}, chip('a.png', { failure: '上傳錯誤' }));
+  assert.deepEqual(inspectAttachments(doc, ['a.png']), { failures: ['上傳錯誤'], missing: [], uploading: false });
+});
+
+test('counts attachments that share a file name separately', () => {
+  const doc = el('body', {}, chip('a.png'));
+  assert.deepEqual(inspectAttachments(doc, ['a.png', 'a.png']).missing, ['a.png']);
+});
+
+test('removes one composer attachment per call', () => {
+  const clicked = [];
+  const doc = el('body', {}, chip('a', { click: () => clicked.push('a') }), chip('b', { click: () => clicked.push('b') }));
+  assert.equal(removeAttachment(doc), 2);
+  assert.deepEqual(clicked, ['a']);
+  assert.equal(removeAttachment(el('body', {})), 0);
 });
 
 test('does not treat an existing reply as the new one', () => {

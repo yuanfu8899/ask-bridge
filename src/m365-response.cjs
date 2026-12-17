@@ -1,8 +1,8 @@
 'use strict';
 
-// Microsoft 365 Copilot page helpers: response completion and Markdown
-// extraction. Everything that depends on the reply markup lives in SELECTORS
-// and the two code block ID prefixes below.
+// Microsoft 365 Copilot page helpers: response completion, Markdown extraction
+// and composer attachments. Everything that depends on the page markup lives in
+// SELECTORS and the two code block ID prefixes below.
 (function initializeM365Response(root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) {
@@ -15,6 +15,11 @@
     actions: '.fai-CopilotMessage__actions',
     content: '.fai-CopilotMessage__content',
     reply: '[data-testid="markdown-reply"]',
+    // Attachment chips in the composer, not those in sent messages.
+    attachment: '.fx-Attachment[id^="composer-attachment-"]',
+    attachmentFailure: '[id^="composer-attachment-"][id$="-failure"]',
+    attachmentRemove: '.fx-Attachment__dismissButton',
+    attachmentProgress: '[role="progressbar"]',
   };
   // The full source is in `code-block-text-*`; the sibling `code-block-host-*`
   // is a virtualized editor mixed with toolbar and console text.
@@ -207,5 +212,44 @@
     return { status: done ? 'done' : 'generating', isNew };
   }
 
-  return { SELECTORS, extractLatestResponse, inspectResponse, toMarkdown };
+  // The send button becomes active before every upload has finished, so the
+  // chips themselves are the only reliable signal.
+  function inspectAttachments(doc, names) {
+    const chips = Array.from(doc.querySelectorAll(SELECTORS.attachment));
+    // The remove button's label contains the full file name.
+    const labels = chips.map((chip) => {
+      const button = chip.querySelector(SELECTORS.attachmentRemove);
+      return button ? attr(button, 'aria-label') : '';
+    });
+    const missing = names.filter((name) => {
+      const index = labels.findIndex((label) => label.includes(name));
+      if (index === -1) return true;
+      labels.splice(index, 1);
+      return false;
+    });
+    const uploading = chips.some((chip) => chip.querySelector(SELECTORS.attachmentProgress) !== null);
+    // A failed upload keeps its chip and loses its progress bar.
+    const failures = chips
+      .map((chip) => chip.querySelector(SELECTORS.attachmentFailure))
+      .filter(Boolean)
+      .map((failure) => cleanText(failure.textContent).trim());
+    return { failures, missing, uploading };
+  }
+
+  // Removes one attachment per call; returns how many there were.
+  function removeAttachment(doc) {
+    const chips = doc.querySelectorAll(SELECTORS.attachment);
+    const button = chips[0] && chips[0].querySelector(SELECTORS.attachmentRemove);
+    if (button) button.click();
+    return chips.length;
+  }
+
+  return {
+    SELECTORS,
+    extractLatestResponse,
+    inspectAttachments,
+    inspectResponse,
+    removeAttachment,
+    toMarkdown,
+  };
 });

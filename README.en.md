@@ -37,7 +37,7 @@ With the default browser backend, `ask-bridge` operates inside a real Chrome bro
 - **🌀 TUI Thinking Animation**: Displays a rotating spinner while waiting for the provider to reply, then clears it once output starts.
 - **🧠 Intelligent Tab Management**: Reuses existing provider tabs if open, focuses them, or opens new ones, avoiding tab clutter.
 - **🖥️ Pipe & Stdin Support**: Supports piping prompts via `stdin` (e.g. `cat report.txt | ask-bridge "summarize this"`).
-- **📎 Image & File Attachments**: Attach local images with `--image` (supported on ChatGPT and Claude), or documents (PDF, Word, Excel, plain text, Markdown, JSON, etc.) with `--file`; Gemini currently supports `--file` and rejects `--image`.
+- **📎 Image & File Attachments**: Attach local images with `--image` (supported on ChatGPT, Claude, and Microsoft 365 Copilot), or documents (PDF, Word, Excel, plain text, Markdown, JSON, etc.) with `--file`; Gemini currently supports `--file` and rejects `--image`.
 - **🔀 Model and Reasoning Selection**: Use `--model` for provider models and `--reasoning` for ChatGPT reasoning effort or Gemini Extended Thinking.
 - **Resume Conversations**: Use `--session`, `--session-id`, or `--session-url` to continue an existing provider conversation with a new terminal prompt.
 - **Optional SIWC backend**: Use ChatGPT plan usage through OAuth and the public Responses API without an API key. Sign-in opens your system browser; subsequent questions do not launch Chrome. See the [SIWC quick start](#14-use-your-chatgpt-plan-through-siwc).
@@ -162,7 +162,7 @@ ask-bridge --provider m365 login
 
 #### Global Provider Config
 
-**Microsoft 365 Copilot (`m365`)** works with a work or school account that can open <https://m365.cloud.microsoft/chat>. It supports `login`, prompts, follow-ups, `--new`, `--session`, stdin, `--timeout`, and `-o`. `--model`, `--reasoning`, `--temporary`, `--image`, `--file`, `--image-output`, and `batch` are not supported yet and fail with an explicit error. Only the reply goes to stdout; the thread link goes to stderr. So far it has been verified only with the Traditional Chinese UI.
+**Microsoft 365 Copilot (`m365`)** works with a work or school account that can open <https://m365.cloud.microsoft/chat>. It supports `login`, prompts, follow-ups, `--new`, `--session`, stdin, `--timeout`, `-o`, `--image`, and `--file`. Copilot copies attachments to your work or school OneDrive; if any attachment is rejected or fails to upload, the prompt is not sent. `--model`, `--reasoning`, `--temporary`, `--image-output`, and `batch` are not supported yet and fail with an explicit error. Only the reply goes to stdout; the thread link goes to stderr. So far it has been verified only with the Traditional Chinese UI.
 
 To use Gemini or Claude by default when `--provider` is not specified:
 
@@ -315,7 +315,7 @@ Instead of piping file contents into the prompt, you can upload local files as a
 
 #### Attach images
 
-Use `--image` (repeatable) to attach one or more local images. This currently supports ChatGPT and Claude; Gemini image input is not enabled and exits with an explicit error when used with `--provider gemini`.
+Use `--image` (repeatable) to attach one or more local images. This currently supports ChatGPT, Claude, and Microsoft 365 Copilot; Gemini image input is not enabled and exits with an explicit error when used with `--provider gemini`.
 
 ```bash
 ask-bridge "Describe this image." --image screenshot.png
@@ -327,7 +327,7 @@ Supported formats include PNG, JPEG, GIF, WebP, SVG, BMP, and more.
 
 #### Attach documents
 
-Use `--file` (repeatable) to attach documents such as PDF, Word, Excel, PowerPoint, plain text, Markdown, CSV, JSON, or source code. This flow supports ChatGPT, Gemini, and Claude.
+Use `--file` (repeatable) to attach documents such as PDF, Word, Excel, PowerPoint, plain text, Markdown, CSV, JSON, or source code. This flow supports ChatGPT, Gemini, Claude, and Microsoft 365 Copilot.
 
 ```bash
 ask-bridge "Summarize this PDF." --file report.pdf
